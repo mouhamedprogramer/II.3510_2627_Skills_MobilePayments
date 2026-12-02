@@ -86,3 +86,12 @@ class GooglePayClient(context: Context) {
     fun loadPaymentData(totalCents: Long): Task<PaymentData> =
         client.loadPaymentData(PaymentDataRequest.fromJson(GooglePayConfig.paymentDataRequest(totalCents).toString()))
 }
+
+/** Demo switches for the classroom emulator (no Google account, no enrolled fingerprint). */
+object DemoMode {
+    /**
+     * true: the Google Pay button opens an in-app Google Pay sheet in TEST mode (no Google account needed).
+     * false: the real Google Pay sheet is used (needs a Google account signed in on the device).
+     */
+    const val SIMULATE_GOOGLE_PAY = true
+}

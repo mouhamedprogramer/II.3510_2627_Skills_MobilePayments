@@ -35,6 +35,7 @@ import com.google.pay.button.PayButton
 import fr.isep.campuspass.domain.PaymentMethod
 import fr.isep.campuspass.domain.PaymentReceipt
 import fr.isep.campuspass.domain.formatEuros
+import fr.isep.campuspass.payment.DemoMode
 import fr.isep.campuspass.payment.GooglePayConfig
 import fr.isep.campuspass.pdf.TicketPdfGenerator
 import fr.isep.campuspass.security.BiometricAuthenticator
@@ -62,9 +63,16 @@ fun CheckoutScreen(
     val activity = LocalContext.current.findActivity() as FragmentActivity
     val snackbar = LocalSnackbar.current
     var showTestCard by remember { mutableStateOf(false) }
-    var pendingWithoutBiometrics by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingFingerprint by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showGooglePaySheet by remember { mutableStateOf(false) }
+    val userEmail = remember { fr.isep.campuspass.AppContainer.auth.currentUser.value?.email ?: "" }
 
-    LaunchedEffect(step) { (step as? CheckoutStep.Done)?.let { onPaid(it.transactionId) } }
+    LaunchedEffect(step) {
+        (step as? CheckoutStep.Done)?.let {
+            snackbar("Payment successful · ${vm.totalCents.formatEuros()}")
+            onPaid(it.transactionId)
+        }
+    }
 
     // Google Pay sheet result
     val googlePayLauncher = rememberLauncherForActivityResult(TaskResultContracts.GetPaymentDataResult()) { result ->
@@ -88,7 +96,7 @@ fun CheckoutScreen(
                 onError = { snackbar(it) },
             )
         } else {
-            pendingWithoutBiometrics = action
+            pendingFingerprint = action // no enrolled biometrics (emulator): in-app fingerprint screen
         }
     }
 
@@ -123,11 +131,15 @@ fun CheckoutScreen(
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text("  Checking Google Pay…", color = Brand.Muted)
                 }
-                true -> PayButton(
+                else -> if (gpayReady == true || DemoMode.SIMULATE_GOOGLE_PAY) PayButton(
                     onClick = {
                         confirmThen {
-                            // The Task must be completed before it is handed to the launcher.
-                            vm.googlePay.loadPaymentData(vm.totalCents).addOnCompleteListener(googlePayLauncher::launch)
+                            if (DemoMode.SIMULATE_GOOGLE_PAY) {
+                                showGooglePaySheet = true
+                            } else {
+                                // The Task must be completed before it is handed to the launcher.
+                                vm.googlePay.loadPaymentData(vm.totalCents).addOnCompleteListener(googlePayLauncher::launch)
+                            }
                         }
                     },
                     allowedPaymentMethods = GooglePayConfig.allowedPaymentMethods,
@@ -136,7 +148,7 @@ fun CheckoutScreen(
                     radius = 16.dp,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                 )
-                false -> Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFFFFF4DB)) {
+                else Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFFFFF4DB)) {
                     Row(Modifier.padding(14.dp)) {
                         Icon(Icons.Rounded.Info, null, tint = Color(0xFF8A5A00))
                         Text(
@@ -175,14 +187,23 @@ fun CheckoutScreen(
         )
     }
 
-    pendingWithoutBiometrics?.let { action ->
-        ConfirmDialog(
-            title = "No biometrics on this device",
-            text = "No fingerprint, face or screen lock is configured, so the payment cannot be confirmed biometrically. Continue in demo mode?",
-            confirm = "Continue",
-            icon = Icons.Rounded.Fingerprint,
-            onConfirm = { pendingWithoutBiometrics = null; action() },
-            onDismiss = { pendingWithoutBiometrics = null },
+    pendingFingerprint?.let { action ->
+        FingerprintSheet(
+            subtitle = "${vm.totalCents.formatEuros()} · ${event.title}",
+            onSuccess = { pendingFingerprint = null; action() },
+            onDismiss = { pendingFingerprint = null },
+        )
+    }
+
+    if (showGooglePaySheet) {
+        GooglePayTestSheet(
+            amount = vm.totalCents.formatEuros(),
+            email = userEmail,
+            onPaid = {
+                showGooglePaySheet = false
+                vm.completePurchase(PaymentReceipt(PaymentMethod.GOOGLE_PAY, "gpay_test_" + java.util.UUID.randomUUID().toString().take(12)))
+            },
+            onDismiss = { showGooglePaySheet = false },
         )
     }
 }
